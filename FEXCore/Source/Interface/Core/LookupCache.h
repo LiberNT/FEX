@@ -248,6 +248,10 @@ public:
           if (!FEXCore::Allocator::VirtualCommit(GrowStart, CurrentL1Entries * sizeof(LookupCacheEntry))) {
             return;
           }
+
+          // Entries whose address has the new mask bit set would be unreachable by InvalidateCache
+          FEXCore::Allocator::VirtualDontNeed(reinterpret_cast<void*>(L1Pointer), CurrentL1Entries * sizeof(LookupCacheEntry));
+
           CurrentL1Entries <<= 1;
           L1PointerMask = CurrentL1Entries - 1;
 
