@@ -163,6 +163,8 @@ public:
     uintptr_t GuestCode;
   };
 
+  constexpr static size_t PAGE_MAP_INDEX_SHIFT = FEXCore::ilog2(FEXCore::Utils::FEX_PAGE_SIZE / sizeof(uintptr_t));
+
   LookupCache(FEXCore::Context::ContextImpl* CTX);
   ~LookupCache();
 
@@ -193,8 +195,8 @@ public:
         const auto PageIndex = (Address & (VirtualMemSize - 1)) >> 12;
         const auto PageOffset = Address & (0x0FFF);
 
-        const auto Pointers = reinterpret_cast<uintptr_t*>(PagePointer);
-        auto LocalPagePointer = Pointers[PageIndex];
+        const auto Pointers = PageMapForIndex(PageIndex);
+        auto LocalPagePointer = Pointers ? Pointers[PageIndex] : 0;
 
         // Do we a page pointer for this address?
         if (LocalPagePointer) {
@@ -319,8 +321,8 @@ public:
       uint64_t PageOffset = Address & (0x0FFF);
       Address >>= 12;
 
-      uintptr_t* Pointers = reinterpret_cast<uintptr_t*>(PagePointer);
-      uint64_t LocalPagePointer = Pointers[Address];
+      uintptr_t* Pointers = PageMapForIndex(Address);
+      uint64_t LocalPagePointer = Pointers ? Pointers[Address] : 0;
       if (!LocalPagePointer) {
         // Page for this code didn't even exist, nothing to do
         return;
@@ -366,8 +368,8 @@ public:
   uintptr_t GetScaledL1PointerMask() const {
     return L1PointerMask << FEXCore::ilog2(sizeof(LookupCache::LookupCacheEntry));
   }
-  uintptr_t GetPagePointer() const {
-    return PagePointer;
+  uintptr_t GetPageDirectory() const {
+    return PageDirectory;
   }
   uintptr_t GetVirtualMemorySize() const {
     return VirtualMemSize;
@@ -403,13 +405,22 @@ private:
       uint64_t PageOffset = Address & (0x0FFF);
       Address >>= 12;
 
-      uintptr_t* Pointers = reinterpret_cast<uintptr_t*>(PagePointer);
+      uintptr_t* Pointers = PageMapForIndex(Address);
+      if (!Pointers) {
+        if (!CommitPageMapForIndex(Address)) {
+          return;
+        }
+        Pointers = reinterpret_cast<uintptr_t*>(PagePointer);
+      }
       uint64_t LocalPagePointer = Pointers[Address];
       if (!LocalPagePointer) {
         // We don't have a page pointer for this address
         // Allocate one now if we can
         uintptr_t NewPageBacking = AllocateBackingForPage();
         if (!NewPageBacking) {
+          if (AllocateOffset + SIZE_PER_PAGE < CODE_SIZE) {
+            return;
+          }
           // Couldn't allocate, clear L2 and retry
           ClearL2Cache(lk);
           CacheBlockMapping(FullAddress, Entry, false, lk);
@@ -446,6 +457,22 @@ private:
     return PageMemory + NewBase;
   }
 
+  uintptr_t* PageMapForIndex(uint64_t PageIndex) const {
+    return reinterpret_cast<uintptr_t*>(reinterpret_cast<const uintptr_t*>(PageDirectory)[PageIndex >> PAGE_MAP_INDEX_SHIFT]);
+  }
+
+  bool CommitPageMapForIndex(uint64_t PageIndex) {
+    const uint64_t DirectoryIndex = PageIndex >> PAGE_MAP_INDEX_SHIFT;
+
+    if (!FEXCore::Allocator::VirtualCommit(reinterpret_cast<void*>(PagePointer + DirectoryIndex * FEXCore::Utils::FEX_PAGE_SIZE),
+                                           FEXCore::Utils::FEX_PAGE_SIZE)) {
+      return false;
+    }
+
+    reinterpret_cast<uintptr_t*>(PageDirectory)[DirectoryIndex] = PagePointer;
+    return true;
+  }
+
   // Maps from a page index to all blocks in the page that have at some point been fetched into L1/L2
   fextl::map<uint64_t, fextl::robin_set<uint64_t>> CachedCodePages;
 
@@ -453,8 +480,10 @@ private:
   uintptr_t PageMemory;
   uintptr_t L1Pointer;
   uintptr_t L1PointerMask;
+  uintptr_t PageDirectory;
 
   size_t TotalCacheSize;
+  size_t PageDirectorySize;
 
   // Start with 8k entries in L1 to give 128KB of L1 cache to each thread.
   // Max out at 1 million entries to give each thread 16MB of L1 cache maximum.

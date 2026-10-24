@@ -13,6 +13,8 @@ $end_info$
 #include "Interface/Context/Context.h"
 #include "Interface/Core/LookupCache.h"
 
+#include <cstring>
+
 namespace FEXCore {
 GuestToHostMap::GuestToHostMap()
   : BlockLinks_mbr {"FEXMem_BlockLinks"} {
@@ -24,7 +26,8 @@ GuestToHostMap::GuestToHostMap()
 LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
   : ctx {CTX} {
 
-  TotalCacheSize = ctx->Config.VirtualMemSize / FEXCore::Utils::FEX_PAGE_SIZE * 8 + CODE_SIZE + MAX_L1_SIZE;
+  PageDirectorySize = (ctx->Config.VirtualMemSize >> (FEXCore::ilog2(FEXCore::Utils::FEX_PAGE_SIZE) + PAGE_MAP_INDEX_SHIFT)) * sizeof(uintptr_t);
+  TotalCacheSize = ctx->Config.VirtualMemSize / FEXCore::Utils::FEX_PAGE_SIZE * 8 + CODE_SIZE + MAX_L1_SIZE + PageDirectorySize;
 
   // Block cache ends up looking like this
   // PageMemoryMap[VirtualMemoryRegion >> 12]
@@ -58,6 +61,8 @@ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
   L1Pointer = PageMemory + CODE_SIZE;
   FEXCore::Allocator::VirtualName("FEXMem_Lookup_L1", reinterpret_cast<void*>(L1Pointer), MAX_L1_SIZE);
 
+  PageDirectory = L1Pointer + MAX_L1_SIZE;
+
   VirtualMemSize = ctx->Config.VirtualMemSize;
 
   if (DynamicL1Cache()) {
@@ -72,7 +77,7 @@ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
 }
 
 void LookupCache::CommitLiveRegions() {
-  const bool Committed = FEXCore::Allocator::VirtualCommit(reinterpret_cast<void*>(PagePointer), PageMemory - PagePointer) &&
+  const bool Committed = FEXCore::Allocator::VirtualCommit(reinterpret_cast<void*>(PageDirectory), PageDirectorySize) &&
                          FEXCore::Allocator::VirtualCommit(reinterpret_cast<void*>(L1Pointer), CurrentL1Entries * sizeof(LookupCacheEntry));
   LOGMAN_THROW_A_FMT(Committed, "Failed to commit the lookup cache");
 }
@@ -89,8 +94,7 @@ void LookupCache::ClearL2Cache(const FEXCore::LookupCacheBaseLockToken& lk) {
   // PagePointer and PageMemory are sequential with each other. Clear both at once.
   FEXCore::Allocator::VirtualDecommit(reinterpret_cast<void*>(PagePointer), PageMemory - PagePointer + CODE_SIZE);
   AllocateOffset = 0;
-  const bool Committed = FEXCore::Allocator::VirtualCommit(reinterpret_cast<void*>(PagePointer), PageMemory - PagePointer);
-  LOGMAN_THROW_A_FMT(Committed, "Failed to commit the lookup cache page map");
+  memset(reinterpret_cast<void*>(PageDirectory), 0, PageDirectorySize);
 }
 
 void LookupCache::ClearThreadLocalCaches(const LookupCacheWriteLockToken&) {

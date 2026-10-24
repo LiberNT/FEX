@@ -191,6 +191,10 @@ void Dispatcher::EmitDispatcher() {
     }
 
     {
+      lsr(ARMEmitter::Size::i64Bit, TMP2, TMP4, 12 + LookupCache::PAGE_MAP_INDEX_SHIFT);
+      ldr(TMP1, TMP1, TMP2, ARMEmitter::ExtendedType::LSL_64, 3);
+      (void)cbz(ARMEmitter::Size::i64Bit, TMP1, &NoBlock);
+
       // Offset the address and add to our page pointer
       lsr(ARMEmitter::Size::i64Bit, TMP2, TMP4, 12);
 
