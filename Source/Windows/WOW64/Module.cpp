@@ -937,8 +937,6 @@ static uint32_t HandleDebugService(const WOW64_CONTEXT& Context) {
 
 // Returns true if exception dispatch should be halted and the execution context restored to Ptrs->Context
 #ifdef __REACTOS__
-extern "C" NTSYSAPI void NTAPI RtlRaiseException(PEXCEPTION_RECORD ExceptionRecord);
-
 static void RaiseGuestException(FEXCore::Core::CpuStateFrame* Frame) {
   auto TLS = GetTLS();
   auto Thread = TLS.ThreadState();
@@ -972,8 +970,10 @@ static void RaiseGuestException(FEXCore::Core::CpuStateFrame* Frame) {
   } else if (Record.ExceptionCode == EXCEPTION_SINGLE_STEP) {
     Record.ExceptionCode = STATUS_WX86_SINGLE_STEP;
   }
+  CONTEXT RaiseContext;
+  RtlCaptureContext(&RaiseContext);
   TLS.ControlWord().fetch_or(ControlBits::RAISING_GUEST_EXCEPTION, std::memory_order::relaxed);
-  RtlRaiseException(&Record);
+  NtRaiseException(&Record, &RaiseContext, TRUE);
   TLS.ControlWord().fetch_and(~ControlBits::RAISING_GUEST_EXCEPTION, std::memory_order::relaxed);
   Context::LockJITContext(TLS);
 }
