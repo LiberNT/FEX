@@ -212,7 +212,12 @@ void LoadStateFromWowContext(FEXCore::Core::InternalThreadState* Thread, uint64_
   State.gregs[FEXCore::X86State::REG_RSP] = Context->Esp;
 
   State.rip = Context->Eip;
+#ifdef __REACTOS__
+  CTX->SetFlagsFromCompactedEFLAGS(Thread, Context->EFlags & ~((1U << FEXCore::X86State::RFLAG_VIF_LOC) |
+                                                          (1U << FEXCore::X86State::RFLAG_VIP_LOC)));
+#else
   CTX->SetFlagsFromCompactedEFLAGS(Thread, Context->EFlags);
+#endif
 
   State.es_idx = Context->SegEs & 0xffff;
   State.cs_idx = Context->SegCs & 0xffff;
