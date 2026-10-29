@@ -976,9 +976,13 @@ static void RaiseGuestException(FEXCore::Core::CpuStateFrame* Frame) {
     Record.ExceptionCode = STATUS_WX86_SINGLE_STEP;
   }
   CONTEXT RaiseContext;
+  volatile bool Raised = false;
   RtlCaptureContext(&RaiseContext);
-  TLS.ControlWord().fetch_or(ControlBits::RAISING_GUEST_EXCEPTION, std::memory_order::relaxed);
-  NtRaiseException(&Record, &RaiseContext, TRUE);
+  if (!Raised) {
+    Raised = true;
+    TLS.ControlWord().fetch_or(ControlBits::RAISING_GUEST_EXCEPTION, std::memory_order::relaxed);
+    NtRaiseException(&Record, &RaiseContext, TRUE);
+  }
   TLS.ControlWord().fetch_and(~ControlBits::RAISING_GUEST_EXCEPTION, std::memory_order::relaxed);
   Context::LockJITContext(TLS);
 }
