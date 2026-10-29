@@ -50,14 +50,18 @@ void DestroyThread(FEXCore::Core::InternalThreadState* Thread) {
 
 bool HandleAccessViolation(FEXCore::Core::InternalThreadState* Thread, uint64_t Address, uint64_t& CallRetSPReg) {
   auto CallRetStackInfo = GetInfoThread(Thread);
+  if (Address < CallRetStackInfo.AllocationBase || Address >= CallRetStackInfo.AllocationEnd) {
+    return false;
+  }
   // Interior pages may be lazily committed. Let the overcommit handler resolve
   // those faults; resetting the stack pointer would retry the same missing page.
-  if ((Address >= CallRetStackInfo.AllocationBase && Address < CallRetStackInfo.AllocationBase + FEXCore::Utils::FEX_PAGE_SIZE) ||
-      (Address >= CallRetStackInfo.AllocationEnd - FEXCore::Utils::FEX_PAGE_SIZE && Address < CallRetStackInfo.AllocationEnd)) {
-    LogMan::Msg::DFmt("Call-ret stack inbalance: {:X}", Address);
-    CallRetSPReg = CallRetStackInfo.DefaultLocation;
-    return true;
+  const bool GuardPage = Address < CallRetStackInfo.AllocationBase + FEXCore::Utils::FEX_PAGE_SIZE ||
+                         Address >= CallRetStackInfo.AllocationEnd - FEXCore::Utils::FEX_PAGE_SIZE;
+  if (!GuardPage && FEXCore::Allocator::Overcommit) {
+    return false;
   }
-  return false;
+  LogMan::Msg::DFmt("Call-ret stack inbalance: {:X}", Address);
+  CallRetSPReg = CallRetStackInfo.DefaultLocation;
+  return true;
 }
 } // namespace FEX::Windows::CallRetStack
