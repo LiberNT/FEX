@@ -393,6 +393,33 @@ struct FEX_PACKED X80SoftFloat {
 
     return Result;
 #else
+    const bool LhsNaN = lhs.Top.Exponent == 0x7FFF && (lhs.Significand & 0x7FFFFFFFFFFFFFFFULL) != 0;
+    const bool RhsNaN = rhs.Top.Exponent == 0x7FFF && (rhs.Significand & 0x7FFFFFFFFFFFFFFFULL) != 0;
+    if (LhsNaN || RhsNaN) {
+      return extF80_mul(state, lhs, rhs);
+    }
+
+    const bool LhsZero = lhs.Top.Exponent == 0 && lhs.Significand == 0;
+    const bool LhsInf = lhs.Top.Exponent == 0x7FFF;
+    const bool RhsZero = rhs.Top.Exponent == 0 && rhs.Significand == 0;
+    const bool RhsInf = rhs.Top.Exponent == 0x7FFF;
+    const bool LhsOne = lhs.Top.Sign == 0 && lhs.Top.Exponent == 0x3FFF && lhs.Significand == 0x8000000000000000ULL;
+    const X80SoftFloat Indefinite(1, 0x7FFFUL, 0xC000000000000000ULL);
+
+    if ((lhs.Top.Sign && !LhsZero) || (LhsZero && RhsZero) || (LhsInf && RhsZero) || (LhsOne && RhsInf)) {
+      state->exceptionFlags |= softfloat_flag_invalid;
+      return Indefinite;
+    }
+    if (LhsZero) {
+      if (!RhsInf) {
+        state->exceptionFlags |= softfloat_flag_infinite;
+      }
+      return X80SoftFloat(!rhs.Top.Sign, 0x7FFFUL, 0x8000000000000000ULL);
+    }
+    if (LhsInf) {
+      return X80SoftFloat(rhs.Top.Sign, 0x7FFFUL, 0x8000000000000000ULL);
+    }
+
     auto Src1_d = lhs.ToFMax(state);
     auto Src2_d = rhs.ToFMax(state);
 
