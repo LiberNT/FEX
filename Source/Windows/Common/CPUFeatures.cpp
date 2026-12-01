@@ -124,11 +124,8 @@ CPUFeatures::CPUFeatures(FEXCore::Context::Context& CTX) {
     CpuInfo.ProcessorFeatureBits |= CPU_FEATURE_AVX2;
   }
 
-  const auto FamilyIdentifier = CPUIDResult01.eax;
-  CpuInfo.ProcessorLevel = ((FamilyIdentifier >> 8) & 0xf) + ((FamilyIdentifier >> 20) & 0xff); // Family
-  CpuInfo.ProcessorRevision = (FamilyIdentifier & 0xf0000) >> 4;                                // Extended Model
-  CpuInfo.ProcessorRevision |= (FamilyIdentifier & 0xf0) << 4;                                  // Model
-  CpuInfo.ProcessorRevision |= FamilyIdentifier & 0xf;                                          // Stepping
+  CpuInfo.ProcessorLevel = 15;
+  CpuInfo.ProcessorRevision = 0x40a;
 }
 
 bool CPUFeatures::IsFeaturePresent(uint32_t Feature) {
@@ -164,6 +161,6 @@ void CPUFeatures::UpdateInformation(SYSTEM_CPU_INFORMATION* Info) {
   Info->ProcessorArchitecture = CpuInfo.ProcessorArchitecture;
   Info->ProcessorLevel = CpuInfo.ProcessorLevel;
   Info->ProcessorRevision = CpuInfo.ProcessorRevision;
-  Info->ProcessorFeatureBits = CpuInfo.ProcessorFeatureBits;
+  Info->ProcessorFeatureBits = 0;
 }
 } // namespace FEX::Windows
