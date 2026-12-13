@@ -144,6 +144,14 @@ DLLEXPORT_FUNC(int, snprintf, (char* stream, size_t n, const char* format, ...))
   return ret;
 }
 
+DLLEXPORT_FUNC(int, sprintf, (char* __restrict__ Dest, const char* __restrict__ Format, ...)) {
+  __builtin_va_list args;
+  __builtin_va_start(args, Format);
+  int ret = vsprintf(Dest, Format, args);
+  __builtin_va_end(args);
+  return ret;
+}
+
 DLLEXPORT_FUNC(char*, setlocale, (int _Category, const char* _Locale)) {
   return Locale;
 }

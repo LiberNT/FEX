@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <cstdarg>
 #include <exception>
 #include <winternl.h>
 
@@ -55,10 +56,17 @@ public:
   }
 };
 
+// The variadic exports of ntdll are native code and cannot be called from ARM64EC, so the arguments are passed as a list.
+static inline void WINAPIV DebugPrint(const char* Format, ...) {
+  va_list Args;
+  va_start(Args, Format);
+  vDbgPrintEx(~0U, 0, Format, Args);
+  va_end(Args);
+}
 
 #define UNIMPLEMENTED()                        \
   do {                                         \
-    DbgPrint("[FEX] unimplemented %s (%s:%d)\n", __func__, __FILE__, __LINE__);     \
+    DebugPrint("[FEX] unimplemented %s (%s:%d)\n", __func__, __FILE__, __LINE__);     \
     NtTerminateProcess(NtCurrentProcess(), static_cast<NTSTATUS>(0xC0000002));     \
     __fastfail(0);                             \
   } while (0)
