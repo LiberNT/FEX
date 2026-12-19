@@ -51,7 +51,7 @@ void InitEnv() {
 __attribute__((used, section(".CRT$FEXB"))) void (*_InitEnv)(void) = InitEnv;
 } // namespace
 
-#if !defined(__REACTOS__) || defined(FEX_STANDALONE_CRT)
+#if !defined(__LIBERNT__) || defined(FEX_STANDALONE_CRT)
 DLLEXPORT_FUNC(char***, __p__environ, ()) {
   return &EnvArray;
 }
@@ -79,7 +79,7 @@ DLLEXPORT_FUNC(int, atexit, (void (*)(void))) {
   return 0;
 }
 
-#if !defined(__REACTOS__) || defined(FEX_STANDALONE_CRT)
+#if !defined(__LIBERNT__) || defined(FEX_STANDALONE_CRT)
 #pragma push_macro("abort")
 #undef abort
 DLLEXPORT_FUNC(void, abort, (void)) {
@@ -106,7 +106,7 @@ DLLEXPORT_FUNC(void, exit, (int _Code)) {
   UNIMPLEMENTED();
 }
 
-#if !defined(__REACTOS__) || defined(FEX_STANDALONE_CRT)
+#if !defined(__LIBERNT__) || defined(FEX_STANDALONE_CRT)
 DLLEXPORT_FUNC(void, _assert, (const char* message, const char* file, unsigned line)) {
   UNIMPLEMENTED();
 }
@@ -118,7 +118,7 @@ DLLEXPORT_FUNC(
   UNIMPLEMENTED();
 }
 
-#if !defined(__REACTOS__) || defined(FEX_STANDALONE_CRT)
+#if !defined(__LIBERNT__) || defined(FEX_STANDALONE_CRT)
 DLLEXPORT_FUNC(int*, __sys_nerr, (void)) {
   UNIMPLEMENTED();
 }

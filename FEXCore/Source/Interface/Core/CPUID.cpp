@@ -450,7 +450,7 @@ FEXCore::CPUID::FunctionResults CPUIDEmu::Function_01h(uint32_t Leaf) const {
 
   // ReactOS hosts FEX as a user-mode emulator and provides no hypervisor ABI to
   // x86 guests. Advertising one makes guests execute unsupported VMX calls.
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   constexpr uint32_t Hypervisor = 0;
 #else
   uint32_t Hypervisor = HideHypervisorBit() ? 0 : 1;

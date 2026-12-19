@@ -244,7 +244,7 @@ DEF_OP(CondJump) {
 
   auto TrueTargetLabel = JumpTarget(Op->TrueBlock);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (TrueTargetLabel->Backward.Location) {
     EmitSuspendInterruptCheck();
   }

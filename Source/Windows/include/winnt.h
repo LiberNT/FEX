@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 typedef struct ___IMAGE_LOAD_CONFIG_CODE_INTEGRITY {
   WORD Flags;
   WORD Catalog;
@@ -176,7 +176,7 @@ typedef struct _IMAGE_ARM64EC_CODE_RANGE_ENTRY_POINT {
   ULONG EntryPoint;
 } IMAGE_ARM64EC_CODE_RANGE_ENTRY_POINT;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 typedef struct _CONTEXT_CHUNK {
   LONG Offset;
   ULONG Length;

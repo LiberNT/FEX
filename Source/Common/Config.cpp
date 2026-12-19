@@ -482,7 +482,7 @@ ApplicationNames GetApplicationNames(const fextl::vector<fextl::string>& Args, b
 }
 
 void LoadConfig(fextl::string ProgramName, char** const envp, const PortableInformation& PortableInfo) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   FEXCore::Config::SetDataDirectory(".\\", false);
   FEXCore::Config::SetDataDirectory(".\\", true);
   FEXCore::Config::SetConfigDirectory(".\\", false);

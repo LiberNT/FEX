@@ -6,7 +6,7 @@ namespace FEXCore::Utils::SpinWaitLock {
 constexpr uint64_t NanosecondsInSecond = 1'000'000'000ULL;
 
 static uint64_t GetCycleCounterFrequency() {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   return NanosecondsInSecond;
 #else
   uint64_t Result {};

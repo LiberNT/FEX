@@ -8,7 +8,7 @@
 #include <shared_mutex>
 #include <unordered_map>
 #include <string_view>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <ntstatus.h>
 #include <winternl.h>
 #endif
@@ -45,7 +45,7 @@ public:
   // A true return must be paired with EndUntrackedWriteLocked for the same range.
   bool BeginUntrackedWriteLocked(uint64_t Address, uint64_t Size);
   void EndUntrackedWriteLocked(uint64_t Address, uint64_t Size);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   // Only for a managed-write exception while native code populates a JIT buffer.
   bool HandleJitCodeWrite(FEXCore::Core::InternalThreadState* Thread, uint64_t HostPC, uint64_t FaultAddress);
 #endif
@@ -58,7 +58,7 @@ private:
   void InvalidateIntervalInternal(uint64_t Address, uint64_t Size);
   // NOTE: This assumed CodeInvalidationMutex is locked by the caller
   void InvalidateIntervalInternalLocked(uint64_t Address, uint64_t Size);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   NTSTATUS ResetExecutableWriteTracking(uint64_t Address, uint64_t Size);
   NTSTATUS SetThreadExecutableWrites(bool AllowWrites);
   bool AllowExecutablePageWrite(uint64_t Address);
@@ -82,7 +82,7 @@ private:
   FEXCore::Context::Context& CTX;
   const std::unordered_map<DWORD, FEXCore::Core::InternalThreadState*>& Threads;
   bool SMCDetectionDisabled {false};                    // Protected by IntervalsLock
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   // Kernel-managed executable-write tracking (ProcessManageWritesToExecutableMemory) replaces RX/RWX reprotection
   // for pages that are executable at the OS level. DEP-promoted intervals still use protection changes.
   bool ManagedExecutableWrites {false};

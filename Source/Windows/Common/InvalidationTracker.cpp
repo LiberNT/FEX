@@ -12,7 +12,7 @@
 #include <winternl.h>
 
 namespace FEX::Windows {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 namespace {
 constexpr ULONG ProcessManageWritesToExecutableMemory = 83;
 constexpr ULONG ThreadManageWritesToExecutableMemory = 48;
@@ -48,7 +48,7 @@ InvalidationTracker::InvalidationTracker(FEXCore::Context::Context& CTX, const s
   , Threads {Threads} {
   FEX_CONFIG_OPT(SMCChecks, SMCCHECKS);
   SMCDetectionDisabled = (SMCChecks == FEXCore::Config::CONFIG_SMC_NONE);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
   if (!SMCDetectionDisabled) {
     const auto Ntdll = GetModuleHandleW(L"ntdll.dll");
@@ -67,7 +67,7 @@ InvalidationTracker::InvalidationTracker(FEXCore::Context::Context& CTX, const s
 
     Address = BaseAddress + Info.RegionSize;
   }
-#if defined(__REACTOS__) && defined(_M_ARM64EC)
+#if defined(__LIBERNT__) && defined(_M_ARM64EC)
 
   // FEX's dispatcher and initial host code buffer exist before the tracker. Leave those native EC mappings writable;
   // managed dirty-state tracking is for guest executable memory registered below and after process initialization.
@@ -92,7 +92,7 @@ void InvalidationTracker::HandleMemoryProtectionNotification(uint64_t Address, u
   const auto AlignedBase = Address & FEXCore::Utils::FEX_PAGE_MASK;
   const auto AlignedSize = (Address - AlignedBase + Size + FEXCore::Utils::FEX_PAGE_SIZE - 1) & FEXCore::Utils::FEX_PAGE_MASK;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   bool NeedsReprotect {};
 #endif
   const bool NeedsInvalidate = [&]() {
@@ -109,12 +109,12 @@ void InvalidationTracker::HandleMemoryProtectionNotification(uint64_t Address, u
       if (EffectiveRWX) {
         LogMan::Msg::DFmt("Add SMC interval: {:X} - {:X}", AlignedBase, AlignedBase + AlignedSize);
         RWXIntervals.Insert(ProtInterval);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         // Kernel write tracking only covers pages that are executable at the OS level, not DEP-promoted RW regions.
         NeedsReprotect = HasExec;
 #endif
       }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       else {
         RWXIntervals.Remove(ProtInterval);
       }
@@ -139,7 +139,7 @@ void InvalidationTracker::HandleMemoryProtectionNotification(uint64_t Address, u
     // IntervalsLock cannot be held during invalidation
     InvalidateIntervalInternal(AlignedBase, AlignedSize);
   }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (NeedsReprotect && ManagedExecutableWrites) {
     const auto Status = ResetExecutableWriteTracking(AlignedBase, AlignedSize);
     if (Status != STATUS_SUCCESS) {
@@ -204,7 +204,7 @@ void InvalidationTracker::HandleImageMap(std::string_view Name, uint64_t Address
 
   for (auto* Section = SectionsBegin; Section != SectionsEnd; Section++) {
     if (Section->Characteristics & IMAGE_SCN_MEM_EXECUTE) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       const uint64_t SectionBase = Address + Section->VirtualAddress;
       const uint64_t SectionSize = Section->Misc.VirtualSize;
       const uint64_t SectionEnd = SectionBase + SectionSize;
@@ -321,7 +321,7 @@ bool InvalidationTracker::HandleRWXAccessViolation(FEXCore::Core::InternalThread
       InvalidateIntervalInternalLocked(FaultAddress & FEXCore::Utils::FEX_PAGE_MASK, FEXCore::Utils::FEX_PAGE_SIZE);
 
       // Invalidate, then unprotect the faulting page with the compilation lock held to ensure that any racing invalidations are not dropped.
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       // Managed executable writes: let this thread perform the write once so the kernel marks the page dirty (writable) again.
       // DEP-promoted pages are not executable at the OS level and keep using protection changes.
       if (ManagedExecutableWrites && UntrapProt == PAGE_EXECUTE_READWRITE) {
@@ -375,13 +375,13 @@ void InvalidationTracker::EndUntrackedWriteLocked(uint64_t Address, uint64_t Siz
       PendingWrites.erase(It);
     }
   }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (ManagedExecutableWrites) {
     ProtectRWXIntervalsInternal(Address, Size, false);
   }
 #endif
 }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 bool InvalidationTracker::AllowExecutablePageWrite(uint64_t Address) {
   auto Status = SetThreadExecutableWrites(true);
@@ -475,7 +475,7 @@ void InvalidationTracker::DetectMonoBackpatcherBlock(FEXCore::Core::InternalThre
 void InvalidationTracker::DisableSMCDetection() {
   std::unique_lock Lock(IntervalsLock);
   SMCDetectionDisabled = true;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (ManagedExecutableWrites) {
     if (SetProcessExecutableWriteExceptions(false) != STATUS_SUCCESS) {
       LogMan::Msg::EFmt("Failed to disable managed executable writes");
@@ -572,7 +572,7 @@ bool InvalidationTracker::ProtectRWXIntervalsInternal(uint64_t Address, uint64_t
       }
       void* TmpAddress = reinterpret_cast<void*>(Address);
       SIZE_T TmpSize = static_cast<SIZE_T>(RangeEnd - Address);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       // Managed executable writes: trapping is done by re-arming kernel dirty-state tracking instead of removing write
       // access, and the kernel restores write access itself once the fault handler has performed the write.
       // DEP-promoted intervals are not executable at the OS level and keep using protection changes.

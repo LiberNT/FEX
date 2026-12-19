@@ -85,7 +85,7 @@ ExitFunctionSuspendResumePoint:
   cmp w23, w16
   beq ret_sp_aligned
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   // ReactOS keeps ntdll pure ARM64. Calls from translated x64 code therefore
   // need a native return bridge instead of ARM64EC entry-thunk resolution.
   adrp x16, NtDllBase
@@ -117,7 +117,7 @@ ret_sp_misaligned:
   adrp lr, X64ReturnInstr
   ldr lr, [lr, #:lo12:X64ReturnInstr]
   br x17
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 call_native_ntdll:
   mov x16, x17
@@ -157,7 +157,7 @@ ExitFunctionSuspendPoint:
 
   // Makes a wrapper for calling a system call directly, skipping the usual ntdll thunks
 #define HASH #
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define DIRECT_SYSCALL_WRAPPER(Name, SyscallIdName, WindowsId) \
   .global Name; \
   Name:; \
@@ -200,7 +200,7 @@ DIRECT_SYSCALL_WRAPPER("#NtProtectVirtualMemoryNative", WineNtProtectVirtualMemo
   adrp x9, NtDllBase
   ldr x9, [x9, #:lo12:NtDllBase]
   subs x16, x11, x9
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   b.lo default_check
 #else
   b.lo end
@@ -208,7 +208,7 @@ DIRECT_SYSCALL_WRAPPER("#NtProtectVirtualMemoryNative", WineNtProtectVirtualMemo
   adrp x17, NtDllRedirectionLUTSize
   ldr w17, [x17, #:lo12:NtDllRedirectionLUTSize]
   cmp x16, x17
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   b.hs default_check
 #else
   b.hi end
@@ -219,7 +219,7 @@ DIRECT_SYSCALL_WRAPPER("#NtProtectVirtualMemoryNative", WineNtProtectVirtualMemo
   add x11, x11, x9
 end:
   ret
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
   // ReactOS: targets outside the ntdll LUT (other ARM64EC DLLs) are handed to the loader-installed call checker
   // captured in PatchCallChecker, which consumes x10/x11 like a regular __os_arm64x_dispatch_call.

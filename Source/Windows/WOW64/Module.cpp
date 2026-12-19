@@ -75,7 +75,7 @@ static constexpr uint32_t PAUSED {1U << 1};
 
 // When this is set, the CPU context stored in the CPU area has not yet been flushed to the FEX TLS
 static constexpr uint32_t WOW_CPU_AREA_DIRTY {1U << 2};
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static constexpr uint32_t RAISING_GUEST_EXCEPTION {1U << 3};
 #endif
 }; // namespace ControlBits
@@ -212,7 +212,7 @@ void LoadStateFromWowContext(FEXCore::Core::InternalThreadState* Thread, uint64_
   State.gregs[FEXCore::X86State::REG_RSP] = Context->Esp;
 
   State.rip = Context->Eip;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   CTX->SetFlagsFromCompactedEFLAGS(Thread, Context->EFlags & ~((1U << FEXCore::X86State::RFLAG_VIF_LOC) |
                                                           (1U << FEXCore::X86State::RFLAG_VIP_LOC)));
 #else
@@ -453,7 +453,7 @@ __attribute__((naked)) extern "C" uint64_t SEHFrameTrampoline2Args(void* Arg0, v
       ".seh_endproc;");
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void RaiseGuestException(FEXCore::Core::CpuStateFrame* Frame);
 #endif
 
@@ -534,7 +534,7 @@ public:
   void UnmarkOvercommitRange(uint64_t Start, uint64_t Length) override {
     OvercommitTracker->UnmarkRange(Start, Length);
   }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   uint64_t GetGuestExceptionThunk() override {
     return reinterpret_cast<uint64_t>(&RaiseGuestException);
   }
@@ -633,7 +633,7 @@ void BTCpuProcessInit() {
 }
 
 void BTCpuProcessTerm(HANDLE Handle, BOOL After, ULONG Status) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (Handle) {
     return;
   }
@@ -925,7 +925,7 @@ NTSTATUS BTCpuSuspendLocalThread(HANDLE Thread, ULONG* Count) {
   return Err;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static uint32_t HandleDebugService(const WOW64_CONTEXT& Context) {
   register uint64_t Service asm("x0") = Context.Eax;
   register uint64_t Argument1 asm("x1") = Context.Ecx;
@@ -941,7 +941,7 @@ static uint32_t HandleDebugService(const WOW64_CONTEXT& Context) {
 #endif
 
 // Returns true if exception dispatch should be halted and the execution context restored to Ptrs->Context
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void RaiseGuestException(FEXCore::Core::CpuStateFrame* Frame) {
   auto TLS = GetTLS();
   auto Thread = TLS.ThreadState();
@@ -994,7 +994,7 @@ bool BTCpuResetToConsistentStateImpl(EXCEPTION_POINTERS* Ptrs) {
   auto TLS = GetTLS();
   auto Thread = TLS.ThreadState();
   FEXCORE_PROFILE_ACCUMULATION(Thread, AccumulatedSignalTime);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (TLS.ControlWord().load(std::memory_order::relaxed) & ControlBits::RAISING_GUEST_EXCEPTION) {
     TLS.ControlWord().fetch_and(~ControlBits::RAISING_GUEST_EXCEPTION, std::memory_order::relaxed);
     if (Exception->ExceptionCode == STATUS_WX86_BREAKPOINT) {
@@ -1013,7 +1013,7 @@ bool BTCpuResetToConsistentStateImpl(EXCEPTION_POINTERS* Ptrs) {
                                       Exception->ExceptionInformation[0] == 1 &&
                                       Exception->ExceptionInformation[2] == static_cast<ULONG_PTR>(STATUS_EXECUTABLE_MEMORY_WRITE);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (ManagedExecutableWrite && InvalidationTracker &&
       InvalidationTracker->HandleJitCodeWrite(Thread, Context->Pc, FaultAddress)) {
     return true;
@@ -1079,7 +1079,7 @@ bool BTCpuResetToConsistentStateImpl(EXCEPTION_POINTERS* Ptrs) {
   LogMan::Msg::DFmt("pc: {:X} eip: {:X}", Context->Pc, WowContext.Eip);
 
   auto& Fault = Thread->CurrentFrame->SynchronousFaultData;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (Fault.FaultToTopAndGeneratedException && Fault.Signal == FEXCore::Core::FAULT_SIGSEGV &&
       Fault.TrapNo == FEXCore::X86State::X86_TRAPNO_GP && Fault.err_code == ((0x2d << 3) | 2) &&
       (WowContext.Eax == 1 || WowContext.Eax == 2)) {

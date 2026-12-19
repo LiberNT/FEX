@@ -139,7 +139,7 @@ static bool UnixLibAvailable() {
 }
 
 bool TryEnableHardwareTSO() {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   // ReactOS has neither the Wine unixlib nor the Proton ProcessFex* information classes.
   return false;
 #endif
@@ -159,7 +159,7 @@ bool TryEnableHardwareTSO() {
 }
 
 bool SetKernelUnalignedAtomicControl(uint64_t Flags) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   return false;
 #endif
   if (UnixLibAvailable()) {
@@ -176,7 +176,7 @@ bool SetKernelUnalignedAtomicControl(uint64_t Flags) {
 }
 
 void VirtualTHPControl(const void* Ptr, size_t Size, FEXCore::Allocator::THPControl Control) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   // The legacy path below issues a raw Linux `svc #0` (madvise), which on ReactOS would invoke an unrelated
   // ReactOS system call with these arguments. Transparent huge page hints have no equivalent here.
   return;
@@ -198,7 +198,7 @@ void VirtualTHPControl(const void* Ptr, size_t Size, FEXCore::Allocator::THPCont
 }
 
 void VirtualName(const char* Name, const void* Ptr, size_t Size) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   // Same as VirtualTHPControl: the legacy path is a raw Linux prctl syscall. Anonymous VMA names do not exist on ReactOS.
   return;
 #endif
@@ -225,7 +225,7 @@ void VirtualName(const char* Name, const void* Ptr, size_t Size) {
 }
 
 SHMSlotResult AllocateSHMSlots(void* SHMBase, uint32_t MapSize, uint32_t MaxSize) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   // No unixlib, no MemoryFexStatsShm and no /dev/shm on ReactOS; the legacy path also uses a raw Linux getpid syscall.
   return {};
 #endif
@@ -297,7 +297,7 @@ SHMSlotResult AllocateSHMSlots(void* SHMBase, uint32_t MapSize, uint32_t MaxSize
 }
 
 void DeleteSHMStatsFile() {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   return;
 #endif
   if (UnixLibAvailable()) {
