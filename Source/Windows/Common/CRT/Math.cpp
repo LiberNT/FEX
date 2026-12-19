@@ -7,7 +7,7 @@
 #include <cstring>
 #include "../Priv.h"
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 long double tanl(long double X) {
   return tan(static_cast<double>(X));
 }
@@ -29,7 +29,7 @@ long double log2l(long double N) {
   return log2(static_cast<double>(N));
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 long double atan2l(long double X, long double Y) {
   return atan2(static_cast<double>(X), static_cast<double>(Y));
 }

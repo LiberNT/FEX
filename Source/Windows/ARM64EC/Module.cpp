@@ -52,7 +52,7 @@ $end_info$
 #include <cstdio>
 #include <type_traits>
 #include <mutex>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <new>
 #endif
 #include <optional>
@@ -63,7 +63,7 @@ $end_info$
 #include <winternl.h>
 #include <winnt.h>
 #include <wine/debug.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 #ifndef STATUS_EXECUTABLE_MEMORY_WRITE
 #define STATUS_EXECUTABLE_MEMORY_WRITE ((NTSTATUS)0xC0000723L)
@@ -84,7 +84,7 @@ extern void* ExitFunctionSuspendResumePoint;
 
 void* X64ReturnInstr; // See Module.S
 uintptr_t NtDllBase;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 uintptr_t NtDllEnd;
 void* DefaultCheckCall;
 #endif
@@ -111,7 +111,7 @@ struct ThreadCPUArea {
   static constexpr size_t TEBCPUAreaOffset = 0x1788;
   CHPE_V2_CPU_AREA_INFO* Area;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   explicit ThreadCPUArea(_TEB* TEB)
     : Area(TEB ? *reinterpret_cast<CHPE_V2_CPU_AREA_INFO**>(reinterpret_cast<uintptr_t>(TEB) + TEBCPUAreaOffset) : nullptr) {}
 
@@ -154,7 +154,7 @@ struct ThreadCPUArea {
 
 struct FrontendThreadData {
   fextl::vector<bool> PendingRWXReads;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   uint64_t EmulatorStack {};
 #endif
 };
@@ -174,7 +174,7 @@ std::recursive_mutex ThreadCreationMutex;
 std::unordered_map<DWORD, FEXCore::Core::InternalThreadState*> Threads;
 
 std::pair<NTSTATUS, ThreadCPUArea> GetThreadCPUArea(HANDLE Thread) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   THREAD_BASIC_INFORMATION Info {};
   const NTSTATUS Err = NtQueryInformationThread(Thread, ThreadBasicInformation, &Info, sizeof(Info), nullptr);
   if (Err) {
@@ -194,7 +194,7 @@ ThreadCPUArea GetCPUArea() {
 FrontendThreadData* GetFrontendThreadData(FEXCore::Core::InternalThreadState* Thread) {
   return static_cast<FrontendThreadData*>(Thread->FrontendPtr);
 }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 void DestroyThreadState(FEXCore::Core::InternalThreadState* Thread) {
   auto* Frontend = GetFrontendThreadData(Thread);
@@ -227,7 +227,7 @@ void FillNtDllLUTs(HMODULE NtDll) {
   ULONG Size;
   const auto* LoadConfig =
     reinterpret_cast<_IMAGE_LOAD_CONFIG_DIRECTORY64*>(RtlImageDirectoryEntryToData(NtDll, true, IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG, &Size));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
   // ReactOS ntdll is pure ARM64 and carries no CHPE metadata / redirection table. Leave the LUT empty in that case.
   if (!LoadConfig ||
@@ -240,7 +240,7 @@ void FillNtDllLUTs(HMODULE NtDll) {
 
 #endif
   const auto* CHPEMetadata = reinterpret_cast<IMAGE_ARM64EC_METADATA*>(LoadConfig->CHPEMetadataPointer);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
   if (!CHPEMetadata->RedirectionMetadata || !CHPEMetadata->RedirectionMetadataCount) {
     NtDllRedirectionLUT = nullptr;
@@ -255,7 +255,7 @@ void FillNtDllLUTs(HMODULE NtDll) {
   NtDllRedirectionLUTSize = std::prev(RedirectionTableEnd)->Source + 1;
 
   SIZE_T AllocSize = NtDllRedirectionLUTSize * sizeof(uint32_t);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (NtAllocateVirtualMemoryNative(NtCurrentProcess(), reinterpret_cast<void**>(&NtDllRedirectionLUT), 0, &AllocSize, MEM_COMMIT | MEM_RESERVE,
                                     PAGE_READWRITE) < 0) {
     NtDllRedirectionLUT = nullptr;
@@ -280,7 +280,7 @@ void WriteModuleRVA(HMODULE Module, LONG RVA, T Data) {
   void* Address = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(Module) + RVA);
   void* ProtAddress = Address;
   SIZE_T ProtSize = sizeof(T);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   // Nothing patches ntdll before FEX loads on ReactOS, so the regular export is safe here and does not depend on the
   // parsed syscall ids being valid yet.
   ULONG Prot {};
@@ -309,7 +309,7 @@ void PatchCallChecker() {
   const auto* LoadConfig =
     reinterpret_cast<_IMAGE_LOAD_CONFIG_DIRECTORY64*>(RtlImageDirectoryEntryToData(Module, true, IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG, &Size));
   const auto* CHPEMetadata = reinterpret_cast<IMAGE_ARM64EC_METADATA*>(LoadConfig->CHPEMetadataPointer);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   // Remember the loader-installed call checker so CheckCall can fall back to it for non-ntdll targets.
   const auto DefaultCheckCallSlot = reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(Module) + CHPEMetadata->__os_arm64x_dispatch_call);
   if (*DefaultCheckCallSlot != &CheckCall) {
@@ -364,7 +364,7 @@ void ParseWineSyscallNumbers(HMODULE NtDll) {
     }
   }
 }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 // Native ReactOS ARM64 stubs are `svc #id; ret`. Older stubs are `movz x8, #id; svc #0; ret`.
 uint64_t ParseReactOSSyscallNumber(HMODULE NtDll, const char* Name) {
@@ -395,7 +395,7 @@ void InitSyscalls() {
   // software so are safe to call, but if that changes the loader structures in the PEB could be parsed manually.
   const auto NtDll = GetModuleHandleW(L"ntdll.dll");
   NtDllBase = reinterpret_cast<uintptr_t>(NtDll);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
   NtDllEnd = NtDllBase + RtlImageNtHeader(NtDll)->OptionalHeader.SizeOfImage;
   WineNtContinueSyscallId = ParseReactOSSyscallNumber(NtDll, "ZwContinue");
@@ -727,7 +727,7 @@ NTSTATUS ProcessInit() {
   const auto ExecutablePath = FEX::Windows::GetExecutableFilePath();
   const auto ExecutableName = FEX::Windows::BaseName(ExecutablePath);
   FEX::Config::LoadConfig(fextl::string {ExecutableName}, _environ, FEX::ReadPortabilityInformation());
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
   FEXCore::Config::ReloadMetaLayer();
 #endif
   FEX::Windows::Logging::Init();
@@ -744,7 +744,7 @@ NTSTATUS ProcessInit() {
   const auto NtDll = GetModuleHandleW(L"ntdll.dll");
   const bool IsWine = !!GetProcAddress(NtDll, "wine_get_version");
   OvercommitTracker.emplace(IsWine);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (const auto EcCodeBitmap = *reinterpret_cast<uint64_t*>(reinterpret_cast<uintptr_t>(reinterpret_cast<__TEB*>(NtCurrentTeb())->Peb) + 0x368)) {
     OvercommitTracker->MarkRange(EcCodeBitmap, 1ULL << 32);
   }
@@ -759,7 +759,7 @@ NTSTATUS ProcessInit() {
     auto HostFeatures = FEX::Windows::CPUFeatures::FetchHostFeatures(IsWine, FEXCore::HostFeatures::HostTypeEnum::Arm64ec);
     CTX = FEXCore::Context::Context::CreateNewContext(HostFeatures);
   }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
   if (!CTX) {
     return STATUS_NO_MEMORY;
@@ -768,7 +768,7 @@ NTSTATUS ProcessInit() {
 
   CTX->SetSignalDelegator(SignalDelegator.get());
   CTX->SetSyscallHandler(SyscallHandler.get());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!CTX->InitCore()) {
     return STATUS_UNSUCCESSFUL;
   }
@@ -786,7 +786,7 @@ NTSTATUS ProcessInit() {
 
   CPUFeatures.emplace(*CTX);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   // With kernel-managed executable writes enabled by the tracker, writing into a fresh RWX page would trap before any
   // thread state exists. Fill the page while it is RW, then make it RX.
   X64ReturnInstr = ::VirtualAlloc(nullptr, FEXCore::Utils::FEX_PAGE_SIZE, MEM_COMMIT | MEM_TOP_DOWN, PAGE_READWRITE);
@@ -809,7 +809,7 @@ NTSTATUS ProcessInit() {
 #endif
 
   const uintptr_t KiUserExceptionDispatcherFFS = reinterpret_cast<uintptr_t>(GetProcAddress(NtDll, "KiUserExceptionDispatcher"));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!KiUserExceptionDispatcherFFS) {
     return STATUS_ENTRYPOINT_NOT_FOUND;
   }
@@ -873,7 +873,7 @@ bool ResetToConsistentStateImpl(const ThreadCPUArea CPUArea, EXCEPTION_RECORD* E
     return true;
   }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   // Kernel-managed executable writes surface as STATUS_IN_PAGE_ERROR carrying STATUS_EXECUTABLE_MEMORY_WRITE.
   const bool ManagedExecutableWrite = Exception->ExceptionCode == STATUS_IN_PAGE_ERROR && Exception->NumberParameters == 3 && Exception->ExceptionInformation[0] == 1 && Exception->ExceptionInformation[2] == static_cast<ULONG_PTR>(STATUS_EXECUTABLE_MEMORY_WRITE);
   const uint64_t FaultAddress = Exception->NumberParameters > 1 ? static_cast<uint64_t>(Exception->ExceptionInformation[1]) : 0;
@@ -898,7 +898,7 @@ bool ResetToConsistentStateImpl(const ThreadCPUArea CPUArea, EXCEPTION_RECORD* E
       return true;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   }
 
   if (Exception->ExceptionCode == EXCEPTION_ACCESS_VIOLATION || ManagedExecutableWrite) {
@@ -1093,7 +1093,7 @@ void BTCpu64NotifyMemoryDirty(void* Address, SIZE_T Size) {
 
   std::scoped_lock Lock(ThreadCreationMutex);
   InvalidationTracker->InvalidateAlignedInterval(reinterpret_cast<uint64_t>(Address), static_cast<uint64_t>(Size), false);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   // A cross-process write leaves the pages dirty (untracked); re-arm write tracking for any RWX intervals in the range.
   InvalidationTracker->ReprotectRWXIntervals(reinterpret_cast<uint64_t>(Address), static_cast<uint64_t>(Size));
 #endif
@@ -1126,7 +1126,7 @@ NTSTATUS ThreadInit() {
   std::scoped_lock Lock(ThreadCreationMutex);
   FEX::Windows::InitCRTThread();
   const auto CPUArea = GetCPUArea();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
   if (!CPUArea || !CTX) {
     FEX::Windows::DeinitCRTThread();
@@ -1137,7 +1137,7 @@ NTSTATUS ThreadInit() {
   static constexpr size_t EmulatorStackSize = 0x40000;
   const uint64_t EmulatorStack =
     reinterpret_cast<uint64_t>(::VirtualAlloc(nullptr, EmulatorStackSize, MEM_COMMIT | MEM_RESERVE | MEM_TOP_DOWN, PAGE_READWRITE));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   // The CPU area is only published once the thread state is fully constructed (see below).
   if (!EmulatorStack) {
     FEX::Windows::DeinitCRTThread();
@@ -1149,7 +1149,7 @@ NTSTATUS ThreadInit() {
 #endif
 
   auto* Thread = CTX->CreateThread(0, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!Thread) {
     ::VirtualFree(reinterpret_cast<void*>(EmulatorStack), 0, MEM_RELEASE);
     FEX::Windows::DeinitCRTThread();
@@ -1159,7 +1159,7 @@ NTSTATUS ThreadInit() {
 
   // Default segment setup.
   auto Frame = Thread->CurrentFrame;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   auto NewSegments = new (std::nothrow) FEXCore::Core::CPUState::gdt_segment[32]();
   if (!NewSegments) {
     CTX->DestroyThread(Thread);
@@ -1187,17 +1187,17 @@ NTSTATUS ThreadInit() {
 
   FEX::Windows::CallRetStack::InitializeThread(Thread);
   Thread->CurrentFrame->Pointers.ExitFunctionEC = reinterpret_cast<uintptr_t>(&ExitFunctionEC);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
   CPUArea.StateFrame() = Thread->CurrentFrame;
 #endif
 
   uint64_t EnterEC = Thread->CurrentFrame->Pointers.DispatcherLoopTopEnterEC;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
   CPUArea.DispatcherLoopTopEnterEC() = EnterEC;
 #endif
 
   uint64_t EnterECFillSRA = Thread->CurrentFrame->Pointers.DispatcherLoopTopEnterECFillSRA;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
   CPUArea.DispatcherLoopTopEnterECFillSRA() = EnterECFillSRA;
 #endif
 
@@ -1214,7 +1214,7 @@ NTSTATUS ThreadInit() {
                             .AMD64_ControlWord = 0x27f};
   Exception::LoadStateFromECContext(Thread, CPUArea.ContextAmd64().AMD64_Context);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   Thread->FrontendPtr = new (std::nothrow) FrontendThreadData {.EmulatorStack = EmulatorStack};
   if (!Thread->FrontendPtr) {
     delete[] NewSegments;
@@ -1230,7 +1230,7 @@ NTSTATUS ThreadInit() {
 
   {
     auto ThreadTID = GetCurrentThreadId();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!Threads.emplace(ThreadTID, Thread).second) {
       DestroyThreadState(Thread);
       FEX::Windows::DeinitCRTThread();
@@ -1244,13 +1244,13 @@ NTSTATUS ThreadInit() {
     }
   }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   CPUArea.EmulatorStackLimit() = EmulatorStack;
   CPUArea.EmulatorStackBase() = EmulatorStack + EmulatorStackSize;
   CPUArea.StateFrame() = Thread->CurrentFrame;
 #endif
   CPUArea.ThreadState() = Thread;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   CPUArea.DispatcherLoopTopEnterEC() = EnterEC;
   CPUArea.DispatcherLoopTopEnterECFillSRA() = EnterECFillSRA;
 #endif
@@ -1264,7 +1264,7 @@ NTSTATUS ThreadTerm(HANDLE Thread, LONG ExitCode) {
   }
 
   auto ThreadDup = FEX::Windows::DupHandle(Thread, THREAD_QUERY_INFORMATION | THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!ThreadDup) {
     return STATUS_ACCESS_DENIED;
   }
@@ -1277,7 +1277,7 @@ NTSTATUS ThreadTerm(HANDLE Thread, LONG ExitCode) {
 
   const auto ThreadTID = reinterpret_cast<uint64_t>(Info.ClientId.UniqueThread);
   bool Self = ThreadTID == GetCurrentThreadId();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   bool Suspended = false;
   if (!Self) {
     // If we are suspending a thread that isn't ourselves, try to suspend it first so we know internal JIT locks aren't being held.
