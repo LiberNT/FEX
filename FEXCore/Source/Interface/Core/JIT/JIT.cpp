@@ -816,30 +816,29 @@ void Arm64JITCore::EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool C
 }
 
 
-SharedCodeBufferManager::CodeBufferAllocation Arm64JITCore::AllocateCodeBufferInSharedCache(size_t Size) {
-  SharedCodeBufferManager::CodeBufferAllocation AllocatedInfo {};
+CodeBuffer::Allocation Arm64JITCore::AllocateCodeBufferInSharedCache(size_t Size) {
   LOGMAN_THROW_A_FMT(CurrentCodeBuffer->LookupCache.get() == ThreadState->LookupCache->Shared, "INVARIANT VIOLATED: SharedLookupCache "
                                                                                                "doesn't match up!\n");
-  // Bring CodeBuffer up to date
-  if (auto Prev = CheckCodeBufferUpdate()) {
-    Allocator::VirtualDontNeed(ThreadState->CallRetStackBase, FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE, false);
-    auto lk = ThreadState->LookupCache->AcquireWriteLock();
-    ThreadState->LookupCache->ChangeGuestToHostMapping(*Prev, *CurrentCodeBuffer->LookupCache, lk);
-  }
+  while (true) {
+    // Bring CodeBuffer up to date
+    if (auto Prev = CheckCodeBufferUpdate()) {
+      Allocator::VirtualDontNeed(ThreadState->CallRetStackBase, FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE, false);
+      auto lk = ThreadState->LookupCache->AcquireWriteLock();
+      ThreadState->LookupCache->ChangeGuestToHostMapping(*Prev, *CurrentCodeBuffer->LookupCache, lk);
+    }
 
-  // Attempt to allocate a buffer from the SharedCodeBuffers.
-  while (AllocatedInfo.BufferAllocationOffset == nullptr) {
-    AllocatedInfo = SharedCodeBuffers.AtomicAllocateBuffer(Size);
+    // Allocate from the buffer this thread holds, even if another thread replaces it meanwhile
+    auto AllocatedInfo = CurrentCodeBuffer->Allocate(Size);
+    if (AllocatedInfo.BufferAllocationOffset) {
+      return AllocatedInfo;
+    }
 
-    if (AllocatedInfo.BufferAllocationOffset == nullptr) {
-      // If it didn't fit then clear the buffer and try again.
-      // This has the possibility of migrating the SharedCodeBuffer. See above in `Arm64JITCore::ClearCache()`
+    // If it didn't fit then clear the buffer and try again, unless another thread already replaced it.
+    // This has the possibility of migrating the SharedCodeBuffer. See above in `Arm64JITCore::ClearCache()`
+    if (CurrentCodeBuffer == SharedCodeBuffers.GetLatest()) {
       CTX->ClearCodeCache(ThreadState);
-      continue;
     }
   }
-
-  return AllocatedInfo;
 }
 
 CPUBackend::CompiledCode Arm64JITCore::CompileCode(uint64_t Entry, uint64_t Size, bool SingleInst, const FEXCore::IR::IRListView* IR,

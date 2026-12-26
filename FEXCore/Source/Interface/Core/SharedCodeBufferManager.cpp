@@ -45,6 +45,43 @@ CodeBuffer::~CodeBuffer() {
   FEXCore::Allocator::VirtualFree(Ptr, AllocatedSize);
 }
 
+CodeBuffer::Allocation CodeBuffer::Allocate(size_t Size) {
+  Size = FEXCore::AlignUp(Size, 16);
+
+  auto Offset = Used.load(std::memory_order_relaxed);
+  do {
+    LOGMAN_THROW_A_FMT(Offset % 16 == 0, "Buffer needs to always be 16B aligned!");
+    LOGMAN_THROW_A_FMT(Offset <= UsableSize(), "Code buffer allocated past its end");
+    if (Size > UsableSize() - Offset) {
+      // Couldn't fit.
+      return {};
+    }
+  } while (!Used.compare_exchange_weak(Offset, Offset + Size, std::memory_order_relaxed));
+
+  Commit(Offset + Size);
+
+  // Managed to fit.
+  return {
+    .BufferBase = Ptr,
+    .BufferAllocationOffset = Ptr + Offset,
+  };
+}
+
+void CodeBuffer::Commit(size_t End) {
+  static constexpr size_t CommitGranule = 1024 * 1024;
+  auto Current = Committed.load(std::memory_order_acquire);
+  if (End <= Current) {
+    return;
+  }
+
+  const auto NewCommitted = std::min<size_t>(AlignUp(End, CommitGranule), UsableSize());
+  const bool Result = FEXCore::Allocator::VirtualCommit(Ptr + Current, NewCommitted - Current, true);
+  LOGMAN_THROW_A_FMT(Result, "Failed to commit the code buffer");
+
+  while (Current < NewCommitted && !Committed.compare_exchange_weak(Current, NewCommitted, std::memory_order_release, std::memory_order_acquire)) {
+  }
+}
+
 fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::AllocateNew(size_t Size) {
 #ifndef _WIN32
   // MDWE (Memory-Deny-Write-Execute) is a new Linux 6.3 feature.
@@ -70,51 +107,28 @@ fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::AllocateNew(size_t Size) 
 
   auto Buffer = fextl::make_shared<CodeBuffer>(Size);
 
-  Latest = Buffer;
-  CodeBufferBase = Buffer->Ptr;
-  CodeBufferEnd = Buffer->Ptr + Buffer->UsableSize();
-  CodeBufferOffset = CodeBufferBase;
-  CodeBufferCommitted.store(CodeBufferBase, std::memory_order_release);
-
   OnCodeBufferAllocated(Buffer);
 
   return Buffer;
 }
 
-void SharedCodeBufferManager::CommitCodeBuffer(uint8_t* End) {
-  static constexpr size_t CommitGranule = 1024 * 1024;
-  auto Committed = CodeBufferCommitted.load(std::memory_order_acquire);
-  if (End <= Committed) {
-    return;
-  }
-  auto NewCommitted = std::min(reinterpret_cast<uint8_t*>(AlignUp(reinterpret_cast<uintptr_t>(End), CommitGranule)), CodeBufferEnd);
-  const bool Result = FEXCore::Allocator::VirtualCommit(Committed, NewCommitted - Committed, true);
-  LOGMAN_THROW_A_FMT(Result, "Failed to commit the code buffer");
-
-  while (Committed < NewCommitted &&
-         !CodeBufferCommitted.compare_exchange_weak(Committed, NewCommitted, std::memory_order_release, std::memory_order_acquire)) {
-  }
-}
-
 fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::GetLatest() {
+  std::scoped_lock lk {LatestLock};
   if (!Latest) {
-    AllocateNew(INITIAL_CODE_SIZE);
+    Latest = AllocateNew(INITIAL_CODE_SIZE);
   }
   return Latest;
 }
 
 fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::StartLargerCodeBuffer() {
-  if (!Latest) {
-    // Allocate initial CodeBuffer and return it
-    return GetLatest();
-  }
-
-  auto NewCodeBufferSize = GetLatest()->AllocatedSize;
-  NewCodeBufferSize = std::min<size_t>(NewCodeBufferSize * 2, MAX_CODE_SIZE);
-  return AllocateNew(NewCodeBufferSize);
+  std::scoped_lock lk {LatestLock};
+  Latest = AllocateNew(Latest ? std::min<size_t>(Latest->AllocatedSize * 2, MAX_CODE_SIZE) : INITIAL_CODE_SIZE);
+  return Latest;
 }
 
 fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::StartMaximalCodeBuffer() {
-  return AllocateNew(MAX_CODE_SIZE);
+  std::scoped_lock lk {LatestLock};
+  Latest = AllocateNew(MAX_CODE_SIZE);
+  return Latest;
 }
 } // namespace FEXCore::CPU

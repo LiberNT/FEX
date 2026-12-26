@@ -12,8 +12,10 @@ $end_info$
 #include <FEXCore/Utils/SignalScopeGuards.h>
 #include <FEXCore/Utils/TypeDefines.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 
 namespace FEXCore {
 struct GuestToHostMap;
@@ -38,21 +40,46 @@ struct CodeBuffer {
   size_t UsableSize() const {
     return AllocatedSize - FEXCore::Utils::FEX_PAGE_SIZE;
   }
+
+  struct Allocation {
+    const uint8_t* BufferBase;
+    uint8_t* BufferAllocationOffset;
+  };
+
+  // Atomically allocate a fixed size range out of this buffer, or return nothing if it doesn't fit.
+  // Lockless because it's just a linear allocator.
+  Allocation Allocate(size_t Size);
+
+  size_t GetUsedSize() const {
+    return Used.load(std::memory_order_relaxed);
+  }
+
+  void ResetAllocations() {
+    Used.store(0, std::memory_order_relaxed);
+  }
+
+private:
+  void Commit(size_t End);
+
+  // Offsets from Ptr. They belong to the buffer and not to its manager, as threads keep allocating from
+  // and committing a buffer while another thread replaces it.
+  std::atomic<size_t> Used {};
+  std::atomic<size_t> Committed {};
 };
 
 /**
  * A manager that coordinates access to the CodeBuffer used for compiling new code across threads.
  *
  * The CodeBuffer is managed as a partially persistent data structure:
- * - Exactly one CodeBuffer is now designated as "active", which means data can be appended to it
+ * - Exactly one CodeBuffer is now designated as "active", which is where new data is appended
  * - Lossy modifications to the active CodeBuffer will not invalidate any data in use by other threads (which is what enables save CodeBuffer sharing across threads)
- * - Instead, such lossy modifications trigger a new "version" of the data in the modifying thread. Old versions of the CodeBuffer persist as read-only data for use by the other threads.
+ * - Instead, such lossy modifications trigger a new "version" of the data in the modifying thread. Old versions of the CodeBuffer persist for use by the other threads.
  * - The other threads can update their version of the CodeBuffer. This will decrease the reference count and eventually trigger deallocation of the old version
  */
 class SharedCodeBufferManager {
 public:
   // Get the CodeBuffer that was most recently allocated.
-  // This is the only CodeBuffer that data may be written to.
+  // New code should be written to this one. A thread that still holds an older CodeBuffer may finish what it is writing there.
   fextl::shared_ptr<CodeBuffer> GetLatest();
 
   // Allocate a new CodeBuffer with geometric growth up to an internal maximum.
@@ -63,61 +90,11 @@ public:
   // Subsequent calls to GetLatest will point to the returned buffer.
   fextl::shared_ptr<CodeBuffer> StartMaximalCodeBuffer();
 
-  // Write offset into the latest CodeBuffer
-  uint8_t* CodeBufferBase {};
-  uint8_t* CodeBufferEnd {};
-  std::atomic<uint8_t*> CodeBufferOffset {};
-  std::atomic<uint8_t*> CodeBufferCommitted {};
-
-  // Atomically allocate a fixed size buffer out of the current allocated codebuffer.
-  // Lockless because it's just a linear allocator.
-  struct CodeBufferAllocation {
-    const uint8_t* BufferBase;
-    uint8_t* BufferAllocationOffset;
-  };
-
-  CodeBufferAllocation AtomicAllocateBuffer(size_t Size) {
-    Size = FEXCore::AlignUp(Size, 16);
-    LOGMAN_THROW_A_FMT(reinterpret_cast<uintptr_t>(CodeBufferOffset.load()) % 16 == 0, "Buffer needs to always be 16B aligned!");
-
-    auto ExpectedOffset = CodeBufferOffset.load(std::memory_order_relaxed);
-    auto DesiredOffset = ExpectedOffset + Size;
-
-    if (DesiredOffset > CodeBufferEnd) {
-      // Couldn't fit.
-      return {};
-    }
-
-    while (!CodeBufferOffset.compare_exchange_strong(ExpectedOffset, DesiredOffset)) {
-      DesiredOffset = ExpectedOffset + Size;
-
-      if (DesiredOffset > CodeBufferEnd) {
-        // Couldn't fit.
-        return {};
-      }
-    }
-
-    if (DesiredOffset > CodeBufferCommitted.load(std::memory_order_acquire)) {
-      CommitCodeBuffer(DesiredOffset);
-    }
-
-    // Managed to fit.
-    return {
-      .BufferBase = CodeBufferBase,
-      .BufferAllocationOffset = ExpectedOffset,
-    };
-  }
-
-  size_t GetAllocatedSize() const {
-    return CodeBufferOffset - CodeBufferBase;
-  }
-
   virtual void OnCodeBufferAllocated(const std::shared_ptr<CodeBuffer>&) {};
 
 private:
+  std::mutex LatestLock;
   fextl::shared_ptr<CodeBuffer> Latest;
-
-  void CommitCodeBuffer(uint8_t* End);
 
   fextl::shared_ptr<CodeBuffer> AllocateNew(size_t Size);
 };
