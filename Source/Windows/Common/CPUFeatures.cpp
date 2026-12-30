@@ -85,8 +85,8 @@ FEXCore::HostFeatures CPUFeatures::FetchHostFeatures(bool IsWine, FEXCore::HostF
 
   HostFeatures.HostType = HostType;
 
-  if (HostType == FEXCore::HostFeatures::HostTypeEnum::Wow64) {
-    // AVX is unsupported for WOW64
+  if (HostType == FEXCore::HostFeatures::HostTypeEnum::Wow64 || !IsWine) {
+    // AVX is unsupported for WOW64, and only wine has a context that carries the upper YMM halves
     HostFeatures.SupportsAVX = false;
   }
   return HostFeatures;
