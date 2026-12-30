@@ -621,6 +621,9 @@ private:
   void EmitTFCheck();
 
   void EmitSuspendInterruptCheck();
+  void EmitDivideError(uint8_t si_code);
+  void EmitDivideByZeroCheck(ARMEmitter::Size Size, ARMEmitter::Register Divisor);
+  void EmitDivideOverflowCheck(ARMEmitter::Size Size, ARMEmitter::Register Excess);
 
   void EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool CheckTF);
 

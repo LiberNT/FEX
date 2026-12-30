@@ -3713,9 +3713,10 @@ void OpDispatchBuilder::DIVOp(OpcodeArgs) {
   Ref Remainder = _AllocateGPR(true);
 
   if (Size == OpSize::i8Bit) {
-    Ref Src1 = LoadGPRRegister(X86State::REG_RAX, OpSize::i16Bit);
+    Ref Src1 = LoadGPRRegister(X86State::REG_RAX);
+    Ref Src2 = _Bfe(OpSize::i64Bit, 8, 8, Src1);
 
-    _UDiv(OpSize::i16Bit, Src1, Invalid(), Divisor, Quotient, Remainder);
+    _UDiv(OpSize::i8Bit, Src1, Src2, Divisor, Quotient, Remainder);
 
     // AX[15:0] = concat<URem[7:0]:UDiv[7:0]>
     auto ResultAX = _Bfi(GPRSize, 8, 8, Quotient, Remainder);
@@ -3755,10 +3756,9 @@ void OpDispatchBuilder::IDIVOp(OpcodeArgs) {
 
   if (Size == OpSize::i8Bit) {
     Ref Src1 = LoadGPRRegister(X86State::REG_RAX);
-    Src1 = _Sbfe(OpSize::i64Bit, 16, 0, Src1);
-    Divisor = _Sbfe(OpSize::i64Bit, 8, 0, Divisor);
+    Ref Src2 = _Bfe(OpSize::i64Bit, 8, 8, Src1);
 
-    _Div(OpSize::i64Bit, Src1, Invalid(), Divisor, Quotient, Remainder);
+    _Div(OpSize::i8Bit, Src1, Src2, Divisor, Quotient, Remainder);
 
     // AX[15:0] = concat<URem[7:0]:UDiv[7:0]>
     auto ResultAX = _Bfi(GPRSize, 8, 8, Quotient, Remainder);

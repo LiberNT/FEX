@@ -849,6 +849,44 @@ DEF_OP(PExt) {
   }
 }
 
+void Arm64JITCore::EmitDivideError(uint8_t si_code) {
+  const Core::CpuStateFrame::SynchronousFaultDataStruct State = {
+    .FaultToTopAndGeneratedException = true,
+    .Signal = Core::FAULT_SIGFPE,
+    .TrapNo = X86State::X86_TRAPNO_DE,
+    .si_code = si_code,
+  };
+
+  uint64_t Constant {};
+  memcpy(&Constant, &State, sizeof(State));
+
+  LoadConstant(ARMEmitter::Size::i64Bit, TMP1, Constant);
+  str(TMP1, STATE, offsetof(FEXCore::Core::CpuStateFrame, SynchronousFaultData));
+  udf(0);
+}
+
+void Arm64JITCore::EmitDivideByZeroCheck(ARMEmitter::Size Size, ARMEmitter::Register Divisor) {
+  if (CTX->HostFeatures.HostType == FEXCore::HostFeatures::HostTypeEnum::Linux) {
+    return;
+  }
+
+  ARMEmitter::ForwardLabel NotZero {};
+  (void)cbnz(Size, Divisor, &NotZero);
+  EmitDivideError(1);
+  (void)Bind(&NotZero);
+}
+
+void Arm64JITCore::EmitDivideOverflowCheck(ARMEmitter::Size Size, ARMEmitter::Register Excess) {
+  if (CTX->HostFeatures.HostType == FEXCore::HostFeatures::HostTypeEnum::Linux) {
+    return;
+  }
+
+  ARMEmitter::ForwardLabel Fits {};
+  (void)cbz(Size, Excess, &Fits);
+  EmitDivideError(2);
+  (void)Bind(&Fits);
+}
+
 DEF_OP(Div) {
   auto Op = IROp->C<IR::IROp_Div>();
   const auto OpSize = IROp->Size;
@@ -857,6 +895,16 @@ DEF_OP(Div) {
   const auto Remainder = GetReg(Op->OutRemainder);
   auto Lower = GetReg(Op->Lower);
   auto Divisor = GetReg(Op->Divisor);
+
+  const auto Divide = [&](ARMEmitter::Size EmitSize, ARMEmitter::Register Dividend, ARMEmitter::Register Div) {
+    sdiv(EmitSize, TMP3, Dividend, Div);
+    and_(EmitSize, TMP4, Dividend, Div);
+    and_(EmitSize, TMP4, TMP4, TMP3);
+    lsr(EmitSize, TMP4, TMP4, EmitSize == ARMEmitter::Size::i64Bit ? 63 : 31);
+    EmitDivideOverflowCheck(EmitSize, TMP4);
+    msub(EmitSize, Remainder, TMP3, Div, Dividend);
+    mov(EmitSize, Quotient, TMP3);
+  };
 
   if (Op->Upper.IsInvalid()) {
     const auto EmitSize = ConvertSize(IROp);
@@ -875,8 +923,8 @@ DEF_OP(Div) {
       Divisor = TMP2;
     }
 
-    sdiv(EmitSize, Quotient, Lower, Divisor);
-    msub(EmitSize, Remainder, Quotient, Divisor, Lower);
+    EmitDivideByZeroCheck(EmitSize, Divisor);
+    Divide(EmitSize, Lower, Divisor);
     return;
   }
 
@@ -886,12 +934,31 @@ DEF_OP(Div) {
   // Each source is OpSize in size
   // So you can have up to a 128bit divide from x86-64
   switch (OpSize) {
+  case IR::OpSize::i8Bit: {
+    uxtb(EmitSize, TMP1, Lower);
+    bfi(EmitSize, TMP1, Upper, 8, 8);
+    sxth(EmitSize, TMP1, TMP1);
+    sxtb(EmitSize, TMP2, Divisor);
+    EmitDivideByZeroCheck(EmitSize, TMP2);
+    sdiv(EmitSize, TMP3, TMP1, TMP2);
+    sxtb(EmitSize, TMP4, TMP3);
+    eor(EmitSize, TMP4, TMP4, TMP3);
+    EmitDivideOverflowCheck(EmitSize, TMP4);
+    msub(EmitSize, Remainder, TMP3, TMP2, TMP1);
+    mov(EmitSize, Quotient, TMP3);
+    break;
+  }
   case IR::OpSize::i16Bit: {
     uxth(EmitSize, TMP1, Lower);
     bfi(EmitSize, TMP1, Upper, 16, 16);
     sxth(EmitSize, TMP2, Divisor);
-    sdiv(EmitSize, Quotient, TMP1, TMP2);
-    msub(EmitSize, Remainder, Quotient, TMP2, TMP1);
+    EmitDivideByZeroCheck(EmitSize, TMP2);
+    sdiv(EmitSize, TMP3, TMP1, TMP2);
+    sxth(EmitSize, TMP4, TMP3);
+    eor(EmitSize, TMP4, TMP4, TMP3);
+    EmitDivideOverflowCheck(EmitSize, TMP4);
+    msub(EmitSize, Remainder, TMP3, TMP2, TMP1);
+    mov(EmitSize, Quotient, TMP3);
     break;
   }
   case IR::OpSize::i32Bit: {
@@ -899,13 +966,20 @@ DEF_OP(Div) {
     mov(EmitSize, TMP1, Lower);
     bfi(EmitSize, TMP1, Upper, 32, 32);
     sxtw(TMP2, Divisor.W());
-    sdiv(EmitSize, Quotient, TMP1, TMP2);
-    msub(EmitSize, Remainder, Quotient, TMP2, TMP1);
+    EmitDivideByZeroCheck(EmitSize, TMP2);
+    sdiv(EmitSize, TMP3, TMP1, TMP2);
+    sxtw(TMP4, TMP3.W());
+    eor(EmitSize, TMP4, TMP4, TMP3);
+    EmitDivideOverflowCheck(EmitSize, TMP4);
+    msub(EmitSize, Remainder, TMP3, TMP2, TMP1);
+    mov(EmitSize, Quotient, TMP3);
     break;
   }
   case IR::OpSize::i64Bit: {
     ARMEmitter::ForwardLabel Only64Bit {};
     ARMEmitter::ForwardLabel LongDIVRet {};
+
+    EmitDivideByZeroCheck(EmitSize, Divisor);
 
     // Check if the upper bits match the top bit of the lower 64-bits
     // Sign extend the top bit of lower bits
@@ -927,6 +1001,18 @@ DEF_OP(Div) {
       blr(TMP4);
       ldr<ARMEmitter::IndexType::POST>(ARMEmitter::XReg::lr, ARMEmitter::Reg::rsp, 16);
 
+      mul(EmitSize, TMP3, TMP1, Divisor);
+      orr(EmitSize, TMP4, TMP3, TMP2);
+      bic(EmitSize, TMP4, TMP4, Lower);
+      and_(EmitSize, TMP3, TMP3, TMP2);
+      orr(EmitSize, TMP4, TMP4, TMP3);
+      lsr(EmitSize, TMP4, TMP4, 63);
+      smulh(TMP3, TMP1, Divisor.X());
+      add(EmitSize, TMP4, TMP4, TMP3);
+      add(EmitSize, TMP4, TMP4, TMP2, ARMEmitter::ShiftType::ASR, 63);
+      eor(EmitSize, TMP4, TMP4, Upper);
+      EmitDivideOverflowCheck(EmitSize, TMP4);
+
       // Move results to the destination registers
       mov(EmitSize, Quotient, TMP1);
       mov(EmitSize, Remainder, TMP2);
@@ -937,10 +1023,7 @@ DEF_OP(Div) {
 
     (void)Bind(&Only64Bit);
     // 64-Bit only
-    {
-      sdiv(EmitSize, Quotient, Lower, Divisor);
-      msub(EmitSize, Remainder, Quotient, Divisor, Lower);
-    }
+    Divide(EmitSize, Lower, Divisor);
 
     (void)Bind(&LongDIVRet);
     break;
@@ -962,6 +1045,7 @@ DEF_OP(UDiv) {
   // So you can have up to a 128bit divide from x86-64=
   if (Op->Upper.IsInvalid()) {
     const auto EmitSize = ConvertSize(IROp);
+    EmitDivideByZeroCheck(EmitSize, Divisor);
     udiv(EmitSize, Quotient, Lower, Divisor);
     msub(EmitSize, Remainder, Quotient, Divisor, Lower);
     return;
@@ -970,12 +1054,28 @@ DEF_OP(UDiv) {
   const auto EmitSize = OpSize >= IR::OpSize::i32Bit ? ARMEmitter::Size::i64Bit : ARMEmitter::Size::i32Bit;
   const auto Upper = GetReg(Op->Upper);
 
+  const auto Divide = [&](uint32_t Bits) {
+    EmitDivideByZeroCheck(EmitSize, TMP2);
+    udiv(EmitSize, TMP3, TMP1, TMP2);
+    lsr(EmitSize, TMP4, TMP3, Bits);
+    EmitDivideOverflowCheck(EmitSize, TMP4);
+    msub(EmitSize, Remainder, TMP3, TMP2, TMP1);
+    mov(EmitSize, Quotient, TMP3);
+  };
+
   switch (OpSize) {
+  case IR::OpSize::i8Bit: {
+    uxtb(EmitSize, TMP1, Lower);
+    bfi(EmitSize, TMP1, Upper, 8, 8);
+    uxtb(EmitSize, TMP2, Divisor);
+    Divide(8);
+    break;
+  }
   case IR::OpSize::i16Bit: {
     uxth(EmitSize, TMP1, Lower);
     bfi(EmitSize, TMP1, Upper, 16, 16);
-    udiv(EmitSize, Quotient, TMP1, Divisor);
-    msub(EmitSize, Remainder, Quotient, Divisor, TMP1);
+    uxth(EmitSize, TMP2, Divisor);
+    Divide(16);
     break;
   }
   case IR::OpSize::i32Bit: {
@@ -986,13 +1086,14 @@ DEF_OP(UDiv) {
     // TODO: 32-bit operation should be guaranteed not to leave garbage in the upper bits.
     mov(EmitSize, TMP1, Lower);
     bfi(EmitSize, TMP1, Upper, 32, 32);
-    udiv(EmitSize, Quotient, TMP1, TMP2);
-    msub(EmitSize, Remainder, Quotient, TMP2, TMP1);
+    Divide(32);
     break;
   }
   case IR::OpSize::i64Bit: {
     ARMEmitter::ForwardLabel Only64Bit {};
     ARMEmitter::ForwardLabel LongDIVRet {};
+
+    EmitDivideByZeroCheck(EmitSize, Divisor);
 
     // Check the upper bits for zero
     // If the upper bits are zero then we can do a 64-bit divide
@@ -1000,6 +1101,9 @@ DEF_OP(UDiv) {
 
     // Long divide
     {
+      udiv(EmitSize, TMP4, Upper, Divisor);
+      EmitDivideOverflowCheck(EmitSize, TMP4);
+
       mov(EmitSize, TMP1, Upper);
       mov(EmitSize, TMP2, Lower);
       mov(EmitSize, TMP3, Divisor);
